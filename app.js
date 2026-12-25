@@ -1,5 +1,5 @@
-const $ = document.getElementById('app'), CACHE_LIVRES = 'histoires-livres-v1', CACHE_OUTILS = 'histoires-outils-v1';
-let catalogue = [], miens = [], filtre = false, urls = [], perimees = [], verrou = null, jeton = 0;
+const $ = document.getElementById('app'), CACHE_OUTILS = 'histoires-outils-v1';
+let miens = [], filtre = false, urls = [], perimees = [], verrou = null, jeton = 0;
 
 /* --- petits outils --- */
 const E = (t, a = {}, ...e) => {
@@ -46,16 +46,16 @@ async function accueil(j) {
   if (j !== jeton) return;
   const fav = store.lit('favoris', []), ou = store.lit('avance', {});
   const carte = l => {
-    const im = E('img', { alt: '', loading: 'lazy', src: l.vignette ? url(l.vignette) : l.couverture ? `livres/${l.id}/${l.couverture}` : null });
+    const im = E('img', { alt: '', loading: 'lazy', src: l.vignette ? url(l.vignette) : null });
     return E('li', {}, E('button', { class: 'livre', onclick: () => aller((l.nb === 0 ? '#/modifier/' : '#/lire/') + l.id) },
       E('span', { class: 'couv' }, im.src && im, ou[l.id] > 0 && E('i', { class: 'av', style: `width:${ou[l.id] * 100}%` })), E('b', {}, l.titre || 'Livre sans titre'), E('small', {}, l.minutes ? `${l.minutes} min` : 'À compléter')));
   };
-  const liste = [...miens, ...catalogue].filter(l => !filtre || fav.includes(l.id));
+  const liste = miens.filter(l => !filtre || fav.includes(l.id));
   const actu = E('span', { id: 'horsligne' }, etatHL);
   vider(E('div', { class: 'accueil' },
     E('header', { class: 'tete' }, E('h1', {}, 'Histoires'),
       ico('coeur', 'Favoris seulement', () => { filtre = !filtre; rendre(); }, String(filtre)), btnSoir(), ico('plus', 'Ajouter un livre', () => aller('#/modifier/nouveau'))),
-    liste.length ? E('ul', { class: 'grille' }, liste.map(carte)) : E('p', { class: 'vide' }, 'Touchez le cœur pendant une histoire pour la retrouver ici.'),
+    liste.length ? E('ul', { class: 'grille' }, liste.map(carte)) : filtre ? E('p', { class: 'vide' }, 'Touchez le cœur pendant une histoire pour la retrouver ici.') : E('div', { class: 'vide pile' }, E('p', {}, 'Photographiez les pages d’un livre : il sera remis en forme pour la lecture et restera sur ce téléphone.'), E('button', { class: 'bouton fort', onclick: () => aller('#/modifier/nouveau') }, 'Ajouter un livre')),
     E('footer', { class: 'pied' }, actu,
       miens.length > 0 && E('button', { onclick: sauvegarder }, 'Sauvegarder mes livres'),
       E('label', {}, 'Restaurer', E('input', { type: 'file', hidden: true, onchange: e => restaurer(e.target.files[0]) })))));
@@ -63,23 +63,19 @@ async function accueil(j) {
 
 /* --- lecture --- */
 async function lire(id, j) {
-  const libre = catalogue.find(l => l.id === id), l = libre || await db.livre(id).catch(() => null);
+  const l = await db.livre(id).catch(() => null);
   if (!l) return location.replace('#/');
-  const pages = libre ? l.pages.map(p => ({ src: `livres/${id}/${p.i}`, t: p.t })) : (await db.pages(id)).map(p => ({ src: p.image && url(p.image), t: p.texte })).filter(p => p.src || p.t);
+  const pages = (await db.pages(id)).map(p => ({ src: p.image && url(p.image), t: p.texte })).filter(p => p.src || p.t);
   if (j !== jeton) return;
   const fav = store.lit('favoris', []);
   const piste = E('div', { class: 'piste', tabindex: 0, 'aria-label': l.titre });
-  // La première page porte déjà la couverture dans les livres photographiés
-  if (libre) pages.unshift({ src: `livres/${id}/${l.couverture}`, titre: true, t: l.titre });
   pages.forEach((p, i) => piste.append(E('section', { class: 'page' + (p.src && p.t ? '' : ' seule'), 'aria-label': `Page ${i + 1} sur ${pages.length}` },
     p.src && E('div', { class: 'im' }, E('img', { src: p.src, alt: '', draggable: 'false', loading: i < 3 ? 'eager' : 'lazy' })),
-    p.t && E('div', { class: 'tx' }, E('p', { style: p.titre ? 'font-weight:700;text-align:center' : null }, p.t)))));
-  const credits = libre ? E('p', { class: 'note' }, `Texte : ${l.texte}. Illustrations : ${l.images}. Traduction : ${l.traduction}. `, E('a', { href: 'https://www.africanstorybook.org/', target: '_blank', rel: 'noopener' }, 'African Storybook'), ', licence ',
-    E('a', { href: `https://creativecommons.org/licenses/${l.licence.includes('NC') ? 'by-nc' : 'by'}/4.0/deed.fr`, target: '_blank', rel: 'noopener' }, l.licence), '. ' + (l.corrige ? 'Coquilles corrigées. ' : '') + (l.omis ? 'Une page sans illustration disponible a été retirée.' : '')) : null;
+    p.t && E('div', { class: 'tx' }, E('p', {}, p.t)))));
   piste.append(E('section', { class: 'fin' }, E('div', {}, E('h1', {}, 'Fin'),
     E('button', { class: 'bouton fort', onclick: () => location.replace('#/') }, 'Une autre histoire'),
     E('button', { class: 'bouton', onclick: () => piste.scrollTo({ left: 0 }) }, 'Relire'),
-    !libre && E('button', { class: 'bouton', onclick: () => location.replace('#/modifier/' + id) }, 'Modifier ce livre'), credits)));
+    E('button', { class: 'bouton', onclick: () => location.replace('#/modifier/' + id) }, 'Modifier ce livre'))));
   const jauge = E('i'), n = pages.length;
   const coeur = ico('coeur', 'Favori', e => { const f = store.lit('favoris', []), a = f.includes(id); store.ecrit('favoris', a ? f.filter(x => x !== id) : [...f, id]); e.currentTarget.setAttribute('aria-pressed', !a); }, String(fav.includes(id)));
   vider(E('div', { class: 'lecteur' }, piste, E('div', { class: 'barre' }, ico('croix', 'Fermer', retour), E('div', { class: 'jauge' }, jauge), btnSoir(), coeur)));
@@ -256,12 +252,7 @@ async function horsLigne() {
   await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
   const dit = t => { etatHL = t; const e = document.getElementById('horsligne'); if (e) e.textContent = t; };
   try {
-    const c = await caches.open(CACHE_LIVRES), eus = new Set((await c.keys()).map(r => r.url)); let i = 0;
-    if (navigator.connection?.saveData) return dit('Économie de données active : ouvrez une histoire pour la garder hors ligne.');
-    for (const l of catalogue) {
-      const m = [...new Set([l.couverture, ...l.pages.map(p => p.i)])].map(n => new URL(`livres/${l.id}/${n}`, document.baseURI).href).filter(u => !eus.has(u));
-      if (m.length) { dit(`Mise hors ligne : ${i} sur ${catalogue.length}`); await c.addAll(m); } i++;
-    }
+    if (navigator.connection?.saveData) return dit('Économie de données active : la lecture des photos demandera internet.');
     const o = await caches.open(CACHE_OUTILS), eu = new Set((await o.keys()).map(r => r.url));
     const m = ['opencv.js', 'tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'fra.traineddata.gz'].map(n => new URL('outils/' + n, document.baseURI).href).filter(u => !eu.has(u));
     if (m.length) { dit('Mise hors ligne : lecture des photos'); await o.addAll(m); }
@@ -281,5 +272,4 @@ async function rendre() {
 }
 let avant = false;
 addEventListener('hashchange', rendre);
-try { catalogue = await (await fetch('livres/livres.json')).json(); } catch { annonce('Les albums n’ont pas pu se charger.'); }
 rendre(); horsLigne();

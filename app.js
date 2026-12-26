@@ -1,4 +1,4 @@
-const $ = document.getElementById('app'), CACHE_OUTILS = 'histoires-outils-v1';
+const $ = document.getElementById('app'), CACHE_OUTILS = 'histoires-outils-v2';
 let miens = [], filtre = false, urls = [], perimees = [], verrou = null, jeton = 0;
 
 /* --- petits outils --- */
@@ -62,15 +62,24 @@ async function accueil(j) {
 }
 
 /* --- lecture --- */
+const vuesDe = p => p.vues || (p.image ? [{ zone: p.zone, image: p.image }] : []); // anciens livres : une seule image
+function couper(t) { // moitié de texte, de préférence entre deux paragraphes, sinon entre deux phrases
+  let m = [1, 0]; for (const r of t.matchAll(/\n|[.!?…»] +(?=[\p{Lu}«–])/gu)) { const i = r.index + r[0].length, e = Math.abs(i / t.length - .5) + (r[0] === '\n' ? 0 : .06); if (e < m[0]) m = [e, i]; }
+  return m[0] < .32 ? [t.slice(0, m[1]).trim(), t.slice(m[1]).trim()] : [t, ''];
+}
+function ecrans(p) { // une photo donne un ou deux écrans de lecture
+  const v = vuesDe(p); if (v.length < 2) return v[0] || p.texte ? [{ image: v[0]?.image, t: p.texte }] : [];
+  const t = p.texte ? couper(p.texte) : ['', '']; return v.map((x, i) => ({ image: x.image, t: t[i] }));
+}
 async function lire(id, j) {
   const l = await db.livre(id).catch(() => null);
   if (!l) return location.replace('#/');
-  const pages = (await db.pages(id)).map(p => ({ src: p.image && url(p.image), t: p.texte })).filter(p => p.src || p.t);
+  const pages = (await db.pages(id)).flatMap(ecrans).map(e => ({ src: e.image && url(e.image), t: e.t }));
   if (j !== jeton) return;
   const fav = store.lit('favoris', []);
   const piste = E('div', { class: 'piste', tabindex: 0, 'aria-label': l.titre });
   pages.forEach((p, i) => piste.append(E('section', { class: 'page' + (p.src && p.t ? '' : ' seule'), 'aria-label': `Page ${i + 1} sur ${pages.length}` },
-    p.src && E('div', { class: 'im' }, E('img', { src: p.src, alt: '', draggable: 'false', loading: i < 3 ? 'eager' : 'lazy' })),
+    p.src && E('div', { class: 'im', style: `--fd:url(${p.src})` }, E('img', { src: p.src, alt: '', draggable: 'false', loading: i < 3 ? 'eager' : 'lazy', onload: e => cale(e.target) })),
     p.t && E('div', { class: 'tx' }, E('p', {}, p.t)))));
   piste.append(E('section', { class: 'fin' }, E('div', {}, E('h1', {}, 'Fin'),
     E('button', { class: 'bouton fort', onclick: () => location.replace('#/') }, 'Une autre histoire'),
@@ -90,7 +99,7 @@ async function lire(id, j) {
   ajuste(); document.fonts.ready.then(() => { if (piste.isConnected) ajuste(); });
   page = Math.round((store.lit('avance', {})[id] || 0) * n); piste.scrollLeft = page * large; note();
   piste.addEventListener('scroll', () => { if (piste.clientWidth !== large) return; const p = Math.round(piste.scrollLeft / large); if (p !== page) { page = p; note(); } }, { passive: true });
-  const obs = new ResizeObserver(() => { if (!piste.isConnected) return obs.disconnect(); large = piste.clientWidth; piste.scrollLeft = page * large; ajuste(); });
+  const obs = new ResizeObserver(() => { if (!piste.isConnected) return obs.disconnect(); large = piste.clientWidth; piste.scrollLeft = page * large; ajuste(); piste.querySelectorAll('.im img').forEach(cale); });
   obs.observe(piste);
   const doux = matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth';
   const va = d => piste.scrollTo({ left: Math.max(0, Math.min(n, page + d)) * large, behavior: doux });
@@ -99,11 +108,27 @@ async function lire(id, j) {
   piste.focus({ preventScroll: true });
   veille(true);
 }
+// L'image remplit sa moitié d'écran si son format s'en approche, sinon elle reste entière sur fond flou
+const cale = i => { const b = i.parentNode; if (!i.naturalWidth || !b?.clientHeight) return; const r = i.naturalWidth / i.naturalHeight / (b.clientWidth / b.clientHeight); i.classList.toggle('plein', r > .84 && r < 1.19 && !b.parentNode.classList.contains('seule')); };
 async function veille(on) { try { if (on && !verrou) { verrou = await navigator.wakeLock.request('screen'); verrou.addEventListener('release', () => { verrou = null; }); } else if (!on) await verrou?.release(); } catch {} }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && location.hash.startsWith('#/lire/')) veille(true); });
 
 /* --- ajout et modification d'un livre --- */
-const scan = () => import('./scan.js');
+let ouvrier, numero = 0, repos; const attente = new Map();
+const congedier = () => { ouvrier?.terminate(); ouvrier = null; };
+function moteur(action, o = {}) { // le calcul vit dans un worker, libéré après une minute sans travail
+  clearTimeout(repos);
+  if (!ouvrier) {
+    ouvrier = new Worker('moteur.js');
+    ouvrier.onmessage = ({ data }) => { const a = attente.get(data.n); attente.delete(data.n); data.erreur ? a?.ko(new Error(data.erreur)) : a?.ok(data.r); if (!attente.size) repos = setTimeout(congedier, 60000); };
+    ouvrier.onerror = e => { for (const a of attente.values()) a.ko(new Error(e.message || 'moteur')); attente.clear(); congedier(); };
+  }
+  return new Promise((ok, ko) => { const n = ++numero; attente.set(n, { ok, ko }); ouvrier.postMessage({ n, action, ...o }); });
+}
+const toile = async (blob, max = 2600) => { const b = await createImageBitmap(blob, { imageOrientation: 'from-image' }), k = Math.min(1, max / Math.max(b.width, b.height)), c = Object.assign(document.createElement('canvas'), { width: b.width * k, height: b.height * k }); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close(); return c; };
+const enBlob = (c, q = .9) => new Promise((ok, ko) => c.toBlob(b => b ? ok(b) : ko(new Error('image')), 'image/jpeg', q));
+const pivoter = c => { const r = Object.assign(document.createElement('canvas'), { width: c.height, height: c.width }), x = r.getContext('2d'); x.translate(r.width, 0); x.rotate(Math.PI / 2); x.drawImage(c, 0, 0); return r; };
+const decouper = (c, z) => { const w = (z[2] - z[0]) * c.width, h = (z[3] - z[1]) * c.height, k = Math.min(1, 1500 / Math.max(w, h)), r = Object.assign(document.createElement('canvas'), { width: Math.max(1, w * k), height: Math.max(1, h * k) }), x = r.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, z[0] * c.width, z[1] * c.height, w, h, 0, 0, r.width, r.height); return r; };
 let travail = false; const file = [];
 async function modifier(id, j) {
   if (id === 'nouveau') { id = uid(); await db.met('livres', { id, titre: '', date: Date.now(), nb: 0, minutes: 0 }); navigator.storage?.persist?.(); return location.replace('#/modifier/' + id); }
@@ -116,84 +141,99 @@ async function modifier(id, j) {
   vider(E('div', { class: 'feuille pile' },
     E('header', { class: 'tete' }, E('h1', {}, l.nb ? 'Modifier' : 'Ajouter un livre'), ico('croix', 'Fermer', () => quitter(id))),
     E('label', { class: 'champ' }, E('span', {}, 'Titre'), titre),
-    !pages.length && E('p', { class: 'note' }, 'Commencez par la couverture, puis les pages dans l’ordre. Posez le livre bien à plat sur une surface sombre et unie, sans flash. Une double page peut tenir sur une seule photo.'),
+    !pages.length && E('p', { class: 'note' }, 'Commencez par la couverture, puis les pages dans l’ordre. Cadrez le livre en entier avec un peu de table autour, dans n’importe quel sens. Une double page tient sur une seule photo.'),
     E('div', { class: 'duo' },
-      E('label', { class: 'bouton' + (pages.length ? '' : ' fort') }, 'Prendre une photo', E('input', { type: 'file', accept: 'image/*', capture: 'environment', onchange: ajoute })),
-      E('label', { class: 'bouton' }, 'Choisir des photos', E('input', { type: 'file', accept: 'image/*', multiple: true, onchange: ajoute }))),
+      E('label', { class: 'bouton' + (pages.length ? '' : ' fort') }, 'Choisir des photos', E('input', { type: 'file', accept: 'image/*', multiple: true, onchange: ajoute })),
+      E('label', { class: 'bouton' }, 'Prendre une photo', E('input', { type: 'file', accept: 'image/*', capture: 'environment', onchange: ajoute }))),
     etat, liste,
     E('button', { class: 'bouton fort', id: 'finir', hidden: !pages.length, onclick: () => location.replace('#/lire/' + id) }, 'Lire ce livre'),
+    pages.length > 0 && E('button', { class: 'bouton', onclick: () => refaire(id) }, 'Refaire la mise en forme'),
     E('button', { class: 'bouton', onclick: async () => { if (confirm('Supprimer ce livre et toutes ses pages ?')) { for (let i = file.length; i--;) if (file[i].id === id) file.splice(i, 1); await db.oteLivre(id); location.replace('#/'); } } }, 'Supprimer ce livre')));
 }
 const ligne = (p, i) => E('li', {}, E('button', { onclick: () => aller('#/page/' + p.id) },
-  p.image ? E('img', { class: 'vig', alt: '', src: url(p.image) }) : E('span', { class: 'vig' }),
+  vuesDe(p)[0] ? E('img', { class: 'vig', alt: '', src: url(vuesDe(p)[0].image) }) : E('span', { class: 'vig' }),
   E('span', {}, E('span', { class: 'note' }, i ? `Page ${i}` : 'Couverture'), !p.sur && E('span', { class: 'avert' }, ' Cadrage à vérifier'), E('span', { class: 'ex' }, p.texte || (i ? 'Pas de texte trouvé' : '')))));
 async function quitter(id) { const l = await db.livre(id); if (l && !l.nb && !l.titre && !file.some(f => f.id === id)) await db.oteLivre(id); location.replace('#/'); }
 
 async function bilan(id) { // vignette, durée, nombre de pages
   const l = await db.livre(id); if (!l) return; const p = await db.pages(id);
-  l.nb = p.length; l.vignette = p.find(x => x.image)?.image || null;
+  l.nb = p.length; l.vignette = p.flatMap(vuesDe)[0]?.image || null;
   l.minutes = p.length ? Math.max(1, Math.round(p.reduce((s, x) => s + x.texte.split(/\s+/).filter(Boolean).length, 0) / 110 + p.length * 7 / 60)) : 0;
   await db.met('livres', l);
 }
 async function empiler(id, fichiers) {
   fichiers.sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name, 'fr', { numeric: true }));
   fichiers.forEach(f => file.push({ id, f }));
+  traiter();
+}
+async function refaire(id) {
+  if (file.some(f => f.id === id)) return annonce('La mise en forme est déjà en cours.');
+  if (!confirm('Recalculer toutes les pages à partir des photos ? Vos corrections de texte et de cadrage seront remplacées.')) return;
+  (await db.pages(id)).forEach(p => file.push({ id, pid: p.id })); scrollTo(0, 0); traiter();
+}
+async function traiter() {
   if (travail) return; travail = true;
   const dit = t => { const e = document.getElementById('etat'); if (e) e.textContent = t; };
-  let faits = 0, rates = 0, s;
+  let faits = 0, rates = 0;
   try {
-    dit('Préparation de la lecture des pages…'); s = await scan(); await s.opencv();
+    dit('Préparation…'); await moteur('pret');
     while (file.length) {
-      const { id, f } = file.shift(); dit(`Traitement de la page ${faits + 1} sur ${faits + file.length + 1}…`);
+      const { id, f, pid } = file.shift(); dit(`Mise en forme de la page ${faits + 1} sur ${faits + file.length + 1}…`);
       try {
-        const c = await s.charger(f), { coins, sur } = await s.detecter(c), avant = await db.pages(id);
-        const p = { id: uid(), livre: id, ordre: avant.length ? avant.at(-1).ordre + 1 : 0, coins, sur, source: await s.enBlob(c, .85) };
-        await analyser(s, p, c, !avant.length);
-        const l = await db.livre(id); if (!l) continue;
-        if (p.titreLu) { if (!l.titre) { l.titre = p.titreLu; await db.met('livres', l); } delete p.titreLu; }
+        const avant = await db.pages(id), rang = pid ? avant.findIndex(x => x.id === pid) : avant.length; if (rang < 0) continue;
+        const p = pid ? avant[rang] : { id: uid(), livre: id, ordre: avant.length ? avant.at(-1).ordre + 1 : 0 };
+        await analyser(p, f || p.source, rang);
+        if (!await db.livre(id) || (pid && !await db.page(pid))) continue;
         await db.met('pages', p); await bilan(id);
         if (location.hash === '#/modifier/' + id) {
-          document.querySelector('.pages')?.append(ligne(p, avant.length)); document.getElementById('finir').hidden = false;
-          const t = document.querySelector('.champ input'); if (t && !t.value) t.value = (await db.livre(id)).titre;
+          const l = document.querySelector('.pages'), n = ligne(p, rang); l?.children[rang] ? l.children[rang].replaceWith(n) : l?.append(n);
+          document.getElementById('finir').hidden = false;
         }
       } catch (e) { console.error(e); rates++; }
       faits++;
     }
-    dit(rates ? `${rates} photo(s) illisible(s). Reprenez-les en photo.` : 'Pages prêtes. Touchez-en une pour corriger le cadrage ou le texte.');
+    dit(rates ? `${rates} photo(s) illisible(s). Reprenez-les en photo.` : 'Pages prêtes. Touchez-en une pour corriger l’image ou le texte.');
   } catch (e) { console.error(e); file.length = 0; dit('Les outils de lecture n’ont pas pu se charger. Connectez-vous à internet une première fois, puis réessayez.'); }
-  finally { travail = false; s?.fermer(); }
+  finally { travail = false; }
 }
-async function analyser(s, p, c, couverture) {
-  const plat = await s.redresser(c, p.coins), { boites, texte } = await s.lire(plat);
-  if (couverture) { p.texte = ''; p.zone = [0, 0, 1, 1]; p.titreLu = texte.split('\n').sort((a, b) => b.length - a.length)[0]?.slice(0, 80) || ''; }
-  else { p.texte = texte; p.zone = s.illustration(plat, boites); }
-  p.image = p.zone && await s.enBlob(s.decouper(plat, p.zone));
+let dernierSens = 0; // les pages d'un livre sont souvent photographiées dans le même sens
+async function analyser(p, photo, rang) {
+  const r = await moteur('page', { photo, rang, indice: dernierSens }); if (r.sens % 2) dernierSens = r.sens;
+  Object.assign(p, { texte: r.texte, vues: r.vues, coins: r.coins, courbe: r.courbe, sur: r.sur, source: r.source }); delete p.image; delete p.zone;
 }
 
 async function editer(pid, j) {
   const p = await db.page(pid); if (!p) return location.replace('#/');
-  const [s, voisines] = await Promise.all([scan(), db.pages(p.livre)]), rang = voisines.findIndex(x => x.id === pid);
-  let c = await s.charger(p.source); if (j !== jeton) return;
-  let coins = p.coins.map(a => [...a]), zone = p.zone && [...p.zone], plat = null, etape = 'image', tourne = false;
-  const boite = E('div'), etat = E('p', { class: 'etat', role: 'status' }), txt = E('textarea', {}, ''); txt.value = p.texte;
-  const ongl = E('div', { class: 'duo' });
+  const voisines = await db.pages(p.livre), rang = voisines.findIndex(x => x.id === pid);
+  let photo = p.source, c = await toile(photo); if (j !== jeton) return;
+  let courbe = p.courbe || null, coins = p.coins.map(a => [...a]), zones = vuesDe(p).map(v => [...v.zone]), plat = null, etape = 0;
+  const boite = E('div', { class: 'pile' }), etat = E('p', { class: 'etat', role: 'status' }), txt = E('textarea', {}, ''); txt.value = p.texte;
+  const ongl = E('div', { class: 'duo onglets' });
+  const aplatir = async () => plat ??= await toile(await moteur('plat', { photo, coins, courbe }));
   const montrer = async () => {
-    ongl.replaceChildren(...[['image', 'Illustration'], ['page', 'Bords de la page']].map(([k, n]) => E('button', { class: 'bouton' + (k === etape ? ' fort' : ''), 'aria-pressed': String(k === etape), onclick: () => { etape = k; montrer(); } }, n)));
-    if (etape === 'page') return boite.replaceChildren(poignees(c, coins, false), E('div', { class: 'duo' },
-      E('button', { class: 'bouton', onclick: () => { c = s.pivoter(c); coins = coins.map(([x, y]) => [1 - y, x]); coins = [coins[3], coins[0], coins[1], coins[2]]; tourne = true; plat = null; montrer(); } }, 'Pivoter'),
+    if (etape !== 'page') etape = Math.min(etape, Math.max(0, zones.length - 1));
+    const noms = zones.length > 1 ? [[0, 'Image 1'], [1, 'Image 2']] : [[0, 'Image']];
+    ongl.replaceChildren(...[...noms, ['page', 'Bords']].map(([k, n]) => E('button', { class: 'bouton' + (k === etape ? ' fort' : ''), 'aria-pressed': String(k === etape), onclick: () => { etape = k; montrer(); } }, n)));
+    if (etape === 'page') return boite.replaceChildren(poignees(c, coins, false, () => { courbe = null; plat = null; }), E('div', { class: 'duo' },
+      E('button', { class: 'bouton', onclick: async () => { c = pivoter(c); coins = coins.map(([x, y]) => [1 - y, x]); coins = [coins[3], coins[0], coins[1], coins[2]]; courbe = null; plat = null; photo = await enBlob(c); montrer(); } }, 'Pivoter'),
       E('button', { class: 'bouton', onclick: relire }, 'Relire la page')));
-    try { etat.textContent = plat ? '' : 'Redressement…'; plat ??= await s.redresser(c, coins); etat.textContent = ''; } catch { etat.textContent = 'Les outils n’ont pas pu se charger. Réessayez avec internet.'; return; }
-    if (etape !== 'image') return;
-    boite.replaceChildren(zone ? poignees(plat, zone, true) : E('p', { class: 'note' }, 'Page de texte seul.'), E('button', { class: 'bouton', onclick: () => { zone = zone ? null : [0, 0, 1, 1]; montrer(); } }, zone ? 'Page sans illustration' : 'Ajouter l’illustration'));
+    try { etat.textContent = plat ? '' : 'Redressement…'; await aplatir(); etat.textContent = ''; } catch (e) { console.error(e); etat.textContent = 'Les outils n’ont pas pu se charger. Réessayez avec internet.'; return; }
+    if (etape === 'page') return;
+    const z = zones[etape];
+    boite.replaceChildren(z ? poignees(plat, z, true) : E('p', { class: 'note' }, 'Page de texte seul.'), E('div', { class: 'duo' },
+      zones.length < 2 && E('button', { class: 'bouton', onclick: () => { zones.push(z ? [.25, .25, .75, .75] : [0, 0, 1, 1]); etape = zones.length - 1; montrer(); } }, z ? 'Ajouter une image' : 'Ajouter l’image'),
+      z && E('button', { class: 'bouton', onclick: () => { zones.splice(etape, 1); montrer(); } }, 'Retirer l’image')),
+      zones.length > 1 && E('p', { class: 'note' }, 'Deux images : le texte est réparti sur deux écrans.'));
   };
   const relire = async () => {
     etat.textContent = 'Lecture de la page…';
-    try { plat = await s.redresser(c, coins); const r = await s.lire(plat); if (rang) { txt.value = r.texte; zone = s.illustration(plat, r.boites); } etape = 'image'; await montrer(); } catch (e) { console.error(e); etat.textContent = 'La lecture a échoué. Réessayez.'; } finally { if (!travail) s.fermer(); }
+    try { const r = await moteur('relire', { photo, coins, courbe, rang }); if (rang) txt.value = r.texte; zones = r.vues.map(v => v.zone); etape = 0; await montrer(); } catch (e) { console.error(e); etat.textContent = 'La lecture a échoué. Réessayez.'; }
   };
   const garder = async () => {
     try {
-      plat = etape === 'page' || !plat ? await s.redresser(c, coins) : plat;
-      Object.assign(p, { coins, zone, texte: txt.value.trim(), sur: true, image: zone && await s.enBlob(s.decouper(plat, zone)) }); if (tourne) p.source = await s.enBlob(c, .85);
+      etat.textContent = 'Enregistrement…'; await aplatir();
+      const vues = []; for (const zone of zones) vues.push({ zone, image: await enBlob(decouper(plat, zone)) });
+      Object.assign(p, { coins, courbe, vues, source: photo, texte: txt.value.trim(), sur: true }); delete p.image; delete p.zone;
       await db.met('pages', p); await bilan(p.livre); retour();
     } catch (e) { console.error(e); etat.textContent = 'Enregistrement impossible. Vérifiez l’espace libre du téléphone.'; }
   };
@@ -205,7 +245,7 @@ async function editer(pid, j) {
   montrer();
 }
 // Quatre poignées : quadrilatère libre (coins) ou rectangle (zone)
-function poignees(c, v, rect) {
+function poignees(c, v, rect, change) {
   const vue = document.createElement('canvas'), k = Math.min(1, 1000 / Math.max(c.width, c.height)); vue.width = c.width * k; vue.height = c.height * k; vue.getContext('2d').drawImage(c, 0, 0, vue.width, vue.height);
   const n = E('div', { class: 'cadre' }, vue); n.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon vector-effect="non-scaling-stroke"/></svg>');
   const pts = () => rect ? [[v[0], v[1]], [v[2], v[1]], [v[2], v[3]], [v[0], v[3]]] : v;
@@ -216,6 +256,7 @@ function poignees(c, v, rect) {
       if (!b.hasPointerCapture(e.pointerId)) return;
       const r = vue.getBoundingClientRect(); let x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
       if (rect) { const L = i === 0 || i === 3, T = i < 2; if (L) v[0] = Math.min(x, v[2] - .05); else v[2] = Math.max(x, v[0] + .05); if (T) v[1] = Math.min(y, v[3] - .05); else v[3] = Math.max(y, v[1] + .05); } else v[i] = [x, y];
+      change?.();
       place();
     });
     return b;
@@ -228,7 +269,7 @@ function poignees(c, v, rect) {
 async function sauvegarder() {
   annonce('Préparation de la sauvegarde…');
   const blobs = []; let o = 0; const met = b => { if (!b) return null; const r = [o, b.size]; blobs.push(b); o += b.size; return r; }, livres = [], pages = [];
-  for (const l of await db.livres()) { livres.push({ ...l, vignette: null }); for (const p of await db.pages(l.id)) pages.push({ ...p, image: met(p.image), source: met(p.source) }); }
+  for (const l of await db.livres()) { livres.push({ ...l, vignette: null }); for (const p of await db.pages(l.id)) pages.push({ ...p, image: met(p.image), source: met(p.source), vues: p.vues?.map(v => ({ ...v, image: met(v.image) })) }); }
   const t = new TextEncoder().encode(JSON.stringify({ format: 'histoires-1', livres, pages })), f = new File([new Uint32Array([t.length]), t, ...blobs], 'mes-histoires.livres', { type: 'application/octet-stream' });
   const a = E('a', { href: URL.createObjectURL(f), download: f.name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
@@ -239,13 +280,14 @@ async function restaurer(f) {
     const d = JSON.parse(await f.slice(4, 4 + n).text()); if (d.format !== 'histoires-1') throw 0;
     const im = async r => r && new Blob([await f.slice(4 + n + r[0], 4 + n + r[0] + r[1]).arrayBuffer()], { type: 'image/jpeg' });
     for (const l of d.livres) await db.met('livres', l);
-    for (const p of d.pages) await db.met('pages', { ...p, image: await im(p.image), source: await im(p.source) });
+    for (const p of d.pages) { const q = { ...p, image: await im(p.image), source: await im(p.source) }; if (p.vues) q.vues = await Promise.all(p.vues.map(async v => ({ ...v, image: await im(v.image) }))); else delete q.vues; await db.met('pages', q); }
     for (const l of d.livres) await bilan(l.id);
     annonce('Livres restaurés.'); rendre();
   } catch { annonce('Ce fichier n’est pas une sauvegarde de Histoires.'); }
 }
 
 /* --- hors ligne --- */
+const OUTILS = [['opencv.js', 13], ['ort.wasm.min.js', .1], ['ort-wasm-simd-threaded.mjs', .1], ['ort-wasm-simd-threaded.wasm', 15], ['texte-zones.onnx', 2.5], ['texte-lecture.onnx', 4], ['personnages.onnx', 18], ['sujet.onnx', 2.3], ['lettres.txt', .1], ['mots.txt.gz', .8]]; // poids en Mo
 let etatHL = '';
 async function horsLigne() {
   if (!('serviceWorker' in navigator) || !window.caches) return;
@@ -253,9 +295,8 @@ async function horsLigne() {
   const dit = t => { etatHL = t; const e = document.getElementById('horsligne'); if (e) e.textContent = t; };
   try {
     if (navigator.connection?.saveData) return dit('Économie de données active : la lecture des photos demandera internet.');
-    const o = await caches.open(CACHE_OUTILS), eu = new Set((await o.keys()).map(r => r.url));
-    const m = ['opencv.js', 'tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'fra.traineddata.gz'].map(n => new URL('outils/' + n, document.baseURI).href).filter(u => !eu.has(u));
-    if (m.length) { dit('Mise hors ligne : lecture des photos'); await o.addAll(m); }
+    const o = await caches.open(CACHE_OUTILS), eu = new Set((await o.keys()).map(r => r.url)), m = OUTILS.map(([n, mo]) => [new URL('outils/' + n, document.baseURI).href, mo]), total = m.reduce((s, x) => s + x[1], 0); let fait = 0;
+    for (const [u, mo] of m) { if (!eu.has(u)) { dit(`Installation des outils de lecture : ${Math.round(fait / total * 100)} %`); await o.add(u); } fait += mo; }
     dit('Disponible hors ligne');
   } catch { dit('Mise hors ligne interrompue, elle reprendra à la prochaine ouverture.'); }
 }

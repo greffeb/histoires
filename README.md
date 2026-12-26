@@ -21,12 +21,22 @@ Essai local : `python3 -m http.server`, puis http://localhost:8000
 ## Fichiers
 
 - `app.js` : accueil, lecture, ajout de livres, sauvegarde
-- `scan.js` : détection de page, redressement, nettoyage, lecture du texte, découpe de l'illustration
+- `moteur.js` : mise en page des photos, dans un Web Worker (voir plus bas)
 - `sw.js` : fonctionnement hors ligne
-- `outils/` : OpenCV.js et Tesseract.js, exécutés sur le téléphone
+- `outils/` : OpenCV.js, ONNX Runtime et les modèles, exécutés sur le téléphone (55 Mo, téléchargés une fois)
 
 Les livres photographiés sont stockés dans IndexedDB, sur l'appareil seulement. Ne pas ajouter de sauvegarde `.livres` à ce dépôt.
 
+## Le moteur, étape par étape
+
+1. **Livre** : GrabCut sépare le livre de la table, quatre droites RANSAC donnent les bords, un comparateur de couleurs rogne la table restante.
+2. **Sens** : la page est tournée jusqu'à ce que son texte se lise.
+3. **Redressement** : perspective, puis courbure du papier d'après les bords haut et bas, page par page. Balance des blancs et ombres ensuite.
+4. **Texte** : PP-OCRv5, chaque ligne est déroulée le long de sa courbe et lue deux fois.
+5. **Image** : YOLOX repère les personnages, un optimiseur choisit le cadre proche du carré qui les garde entiers, sans texte ni pliure. Deux écrans si le texte est long.
+
+Le service worker ajoute les en-têtes COOP et COEP pour permettre le calcul sur plusieurs cœurs, ce que GitHub Pages ne propose pas.
+
 ## Licences
 
-OpenCV.js et Tesseract.js : Apache 2.0. Police Andika : SIL Open Font License.
+Outils et modèles : voir `outils/LICENCES.md`. Police Andika : SIL Open Font License.

@@ -4,17 +4,17 @@ Bibliothèque de livres illustrés photographiés par vos soins, installable sur
 
 ## Mise en ligne sur GitHub Pages
 
-1. Créer un dépôt vide `histoires`.
+1. Créer un dépôt vide `pocket-stories`.
 2. Depuis ce dossier :
 
        git init -b main
        git add .
        git commit -m "Histoires"
-       git remote add origin git@github.com:greffeb/histoires.git
+       git remote add origin git@github.com:greffeb/pocket-stories.git
        git push -u origin main
 
 3. Dans Settings > Pages, choisir la branche `main`, dossier `/ (root)`.
-4. Ouvrir https://greffeb.github.io/histoires/ dans Chrome sur le téléphone, puis « Ajouter à l'écran d'accueil ».
+4. Ouvrir https://greffeb.github.io/pocket-stories/ dans Chrome sur le téléphone, puis « Ajouter à l'écran d'accueil ».
 
 Essai local : `python3 -m http.server`, puis http://localhost:8000
 

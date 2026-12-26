@@ -101,9 +101,9 @@ async function lire(id, j) {
     E('button', { class: 'bouton fort', onclick: () => location.replace('#/') }, 'Une autre histoire'),
     E('button', { class: 'bouton', onclick: () => piste.scrollTo({ left: 0 }) }, 'Relire'),
     E('button', { class: 'bouton', onclick: () => location.replace('#/modifier/' + id) }, 'Modifier ce livre'))));
-  const jauge = E('i'), n = pages.length;
+  const n = pages.length, jauge = E('input', { type: 'range', class: 'jauge', min: 0, max: Math.max(1, n - 1), value: 0, 'aria-label': 'Page', oninput: () => piste.scrollTo({ left: jauge.value * large, behavior: 'instant' }) }); // on la maintient et on glisse pour parcourir le livre
   const coeur = ico('coeur', 'Favori', e => { const f = store.lit('favoris', []), a = f.includes(id); store.ecrit('favoris', a ? f.filter(x => x !== id) : [...f, id]); e.currentTarget.setAttribute('aria-pressed', !a); }, String(fav.includes(id)));
-  vider(E('div', { class: 'lecteur' }, piste, E('div', { class: 'barre' }, ico('croix', 'Fermer', () => retour()), E('div', { class: 'jauge' }, jauge), btnSoir(), coeur)));
+  vider(E('div', { class: 'lecteur' }, piste, E('div', { class: 'barre' }, ico('croix', 'Fermer', () => retour()), jauge, btnSoir(), coeur)));
 
   let page = 0, large = piste.clientWidth, posee = -1, arret, film = null;
   const caler = e => {
@@ -113,7 +113,7 @@ async function lire(id, j) {
   };
   const partir = (ou = 0) => { film?.cancel(); film = null; const n = pages[page]?.im?.firstChild; if (!n?.duree) return; film = n.animate({ transform: 'none' }, { duration: n.duree * 1000, delay: 3000, easing: 'cubic-bezier(.2,0,.8,1)', fill: 'forwards' }); film.currentTime = ou; };
   const poses = () => { if (posee !== page) { posee = page; partir(); } }; // page arrêtée sous les yeux : son illustration commence à glisser
-  const note = () => { jauge.style.width = Math.min(1, page / Math.max(1, n - 1)) * 100 + '%'; const a = store.lit('avance', {}); if (page >= n || page === 0) delete a[id]; else a[id] = page / n; store.ecrit('avance', a); };
+  const note = () => { jauge.value = page; jauge.style.setProperty('--v', jauge.value / jauge.max); jauge.setAttribute('aria-valuetext', `${Math.min(n, page + 1)} sur ${n}`); const a = store.lit('avance', {}); if (page >= n || page === 0) delete a[id]; else a[id] = page / n; store.ecrit('avance', a); };
   const ajuste = () => piste.querySelectorAll('.tx').forEach(b => { // plus grande taille qui tient dans la moitié
     const p = b.firstChild; let a = 17, z = 34;
     while (z - a > .5) { const m = (a + z) / 2; p.style.fontSize = m + 'px'; b.scrollHeight <= b.clientHeight && p.scrollWidth <= b.clientWidth ? a = m : z = m; }

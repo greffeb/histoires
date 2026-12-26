@@ -49,8 +49,14 @@ h2{font-size:20px;line-height:1.3}
 .page .im img.film{position:absolute;max-width:none;transform-origin:0 0}
 .page .im img.film:not([style]){visibility:hidden}
 .barre{display:flex;align-items:center;padding:0 6px calc(4px + env(safe-area-inset-bottom));gap:2px}
-.jauge{flex:1;height:4px;border-radius:2px;background:var(--trait);margin:0 10px;overflow:hidden}
-.jauge i{display:block;height:100%;background:var(--accent);border-radius:2px;transition:width .25s}
+.jauge{flex:1;min-width:0;height:48px;margin:0 6px;appearance:none;background:none;cursor:pointer;touch-action:none}
+.jauge::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(var(--accent) 0 0) 0/calc(8px + var(--v,0)*(100% - 16px)) 100% no-repeat var(--trait);transition:height .15s}
+.jauge::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--accent);transition:.15s}
+.jauge:active::-webkit-slider-runnable-track{height:8px}
+.jauge:active::-webkit-slider-thumb{margin-top:-4px;transform:scale(1.6)}
+.jauge::-moz-range-track{height:4px;border-radius:4px;background:var(--trait)}
+.jauge::-moz-range-progress{height:4px;border-radius:4px;background:var(--accent)}
+.jauge::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:var(--accent)}
 .fin{flex:0 0 100%;scroll-snap-align:start;overflow-y:auto;padding:calc(32px + env(safe-area-inset-top)) 24px 24px;display:flex;flex-direction:column}
 .fin>div{margin:auto;max-width:30em;width:100%;display:grid;gap:12px}
 .fin a{color:inherit}

@@ -33,7 +33,7 @@ Les livres photographiés sont stockés dans IndexedDB, sur l'appareil seulement
 ## Scanner, lire
 
 - **Scanner** : le contour affiché sur la caméra vient de la même fonction que le découpage final. Chaque photo est rangée dès la prise ; la mise en forme se fait ensuite et reprend toute seule si l'appli a été fermée.
-- **Lire** : l'illustration est cadrée sur les personnages. Avec « Animer les images », en bas de l'accueil, elle part de la page entière et approche du cadrage le temps d'une lecture calme, en 20 secondes au moins et sans dépasser 22 pixels par seconde.
+- **Lire** : l'illustration est cadrée sur les personnages. Maintenir la barre du bas et glisser fait défiler les pages. Avec « Animer les images », en bas de l'accueil, elle part de la page entière et approche du cadrage le temps d'une lecture calme, en 20 secondes au moins et sans dépasser 22 pixels par seconde.
 
 ## Le moteur, étape par étape
 

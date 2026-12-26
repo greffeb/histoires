@@ -42,16 +42,17 @@ function tournerMasque(m, n = 1) { while (n--) { const { d, W, H } = m, r = new 
 const mat = c => cv.matFromImageData(pixels(c));
 
 /* ---------- 1. trouver le livre ---------- */
-function silhouette(c) { // GrabCut : couleurs du centre contre couleurs du pourtour
-  const k = 480 / Math.max(c.width, c.height), p = reduit(c, c.width * k, c.height * k), W = p.width, H = p.height, O = [], M = o => (O.push(o), o);
+function silhouette(c, cote = 480, tours = 6) { // GrabCut : couleurs du centre contre couleurs du pourtour
+  const k = cote / Math.max(c.width, c.height), p = reduit(c, c.width * k, c.height * k), W = p.width, H = p.height, O = [], M = o => (O.push(o), o), k0 = cote / 480, trou = Math.round(3 * k0) * 2 + 1;
   try {
+    cv.setRNGSeed(1); // même photo, même découpage
     const l = M(new cv.Mat()), m = M(new cv.Mat(H, W, cv.CV_8U)), a = M(new cv.Mat()), b = M(new cv.Mat());
-    cv.cvtColor(M(mat(p)), l, cv.COLOR_RGBA2RGB); cv.GaussianBlur(l, l, new cv.Size(0, 0), 1.2); cv.cvtColor(l, l, cv.COLOR_RGB2Lab);
+    cv.cvtColor(M(mat(p)), l, cv.COLOR_RGBA2RGB); cv.GaussianBlur(l, l, new cv.Size(0, 0), 1.2 * k0); cv.cvtColor(l, l, cv.COLOR_RGB2Lab);
     const e = Math.round(Math.min(W, H) * .06);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) m.data[y * W + x] = x > W / 4 && x < W * .75 && y > H / 4 && y < H * .75 ? 1 : x < e || y < e || x >= W - e || y >= H - e ? 2 : 3;
-    cv.grabCut(l, m, new cv.Rect(0, 0, 1, 1), a, b, 6, cv.GC_INIT_WITH_MASK);
+    cv.grabCut(l, m, new cv.Rect(0, 0, 1, 1), a, b, tours, cv.GC_INIT_WITH_MASK);
     for (let i = 0; i < W * H; i++) m.data[i] &= 1;
-    cv.morphologyEx(m, m, cv.MORPH_OPEN, M(cv.Mat.ones(7, 7, cv.CV_8U)));
+    cv.morphologyEx(m, m, cv.MORPH_OPEN, M(cv.Mat.ones(trou, trou, cv.CV_8U)));
     const d = new Uint8Array(W * H), pile = []; // le morceau relié au centre
     for (let y = H >> 2; y < H * .75; y += 4) for (let x = W >> 2; x < W * .75; x += 4) pile.push(y * W + x);
     while (pile.length) { const i = pile.pop(); if (d[i] || !m.data[i]) continue; d[i] = 1; const x = i % W; if (x) pile.push(i - 1); if (x < W - 1) pile.push(i + 1); if (i >= W) pile.push(i - W); if (i < W * H - W) pile.push(i + W); }
@@ -83,7 +84,7 @@ function detecter(s) {
   const [h, r, b, g] = B.map((p, i) => droite(p, i % 2, Math.max(W, H) * .009)), q = [croise(h.l, g.l), croise(h.l, r.l), croise(b.l, r.l), croise(b.l, g.l)], A = aire(q) / (W * H);
   if (!(A > .15 && A < 1.15)) return echec;
   const cx = q.reduce((t, a) => t + a[0], 0) / 4, cy = q.reduce((t, a) => t + a[1], 0) / 4, borne = v => Math.min(1, Math.max(0, v));
-  return { sur: Math.min(h.part, r.part, b.part, g.part) > .3 && Math.min(A, plein) / Math.max(A, plein) > .88, coins: q.map(([x, y]) => [borne((x + (cx - x) * .012) / W), borne((y + (cy - y) * .012) / H)]) };
+  return { sur: Math.min(h.part, r.part, b.part, g.part) > .3 && Math.min(A, plein) / Math.max(A, plein) > .85, coins: q.map(([x, y]) => [borne((x + (cx - x) * .012) / W), borne((y + (cy - y) * .012) / H)]) };
 }
 
 // Liseré de table resté sur un côté : on compare ses couleurs à celles de la table et du livre
@@ -102,6 +103,7 @@ function rogner(c, coins) {
   const [h, r, b, g] = [0, 1, 2, 3].map(marge), at = (u, v) => { const [x, y] = appl(P, u, v); return [x / W, y / H]; };
   return h + r + b + g ? [at(g, h), at(1 - r, h), at(1 - r, 1 - b), at(g, 1 - b)] : coins;
 }
+function trouver(c, cote, tours) { const s = silhouette(c, cote, tours), { sur, coins } = detecter(s); return { s, sur, coins: sur ? rogner(c, coins) : coins }; }
 
 /* ---------- 2. redresser ---------- */
 const homographie = q => {
@@ -174,8 +176,8 @@ function nettoyer({ data: d, width: W, height: H }) { // balance des blancs, omb
   for (let y = 0; y < H; y++) { const fy = f[0] + f[2] * (y / H * 2 - 1); for (let q = 0; q < W; q++) { const i = (y * W + q) * 4, e = 1 / Math.min(1.15, Math.max(.55, fy + f[1] * (q / W * 2 - 1))); for (let j = 0; j < 3; j++) d[i + j] = (d[i + j] * e - noir[j]) * g[j]; } }
 }
 
-/* ---------- 3. lire (PP-OCRv5) ---------- */
-let alphabet; const lettresP = () => alphabet ??= fetch(OUTILS + 'lettres.txt').then(r => r.text()).then(t => ['', ...t.replace(/\r/g, '').replace(/\n+$/, '').split('\n'), ' ']);
+/* ---------- 3. lire (PP-OCR : lignes repérées par la v5, lues par la v6) ---------- */
+let alphabet; const lettresP = () => alphabet ??= fetch(OUTILS + 'lettres-v6.txt').then(r => r.text()).then(t => ['', ...t.replace(/\r/g, '').replace(/\n+$/, '').split('\n'), ' ']);
 const lettres = s => (s.match(/\p{L}/gu) || []).length;
 async function zonesTexte(c, cote = 1280) { // lignes de texte, chacune avec sa courbe
   const k = cote / Math.max(c.width, c.height), W = Math.max(32, Math.round(c.width * k / 32) * 32), H = Math.max(32, Math.round(c.height * k / 32) * 32), d = pixels(reduit(c, W, H)).data, n = W * H, x = new Float32Array(n * 3);
@@ -234,7 +236,7 @@ async function lireLigne(I, l, gauche, droite) { // déroule la ligne le long de
       for (let ch = 0; ch < 3; ch++) { const g = 2 - ch; x[ch * n * 48 + r] = ((d[o + g] * (1 - u) + d[o + 4 + g] * u) * (1 - w) + (d[o + W * 4 + g] * (1 - u) + d[o + W * 4 + 4 + g] * u) * w) / 127.5 - 1; }
     }
   }
-  const y = await infere('texte-lecture', x, [1, 3, 48, n]), [, T, C] = y.dims, D = y.data; let t = '', s = 0, m = 0, av = 0;
+  const y = await infere('texte-lecture-v6', x, [1, 3, 48, n]), [, T, C] = y.dims, D = y.data; let t = '', s = 0, m = 0, av = 0;
   for (let i = 0; i < T; i++) { let b = 0, p = -1; for (let j = 0; j < C; j++) if (D[i * C + j] > p) { p = D[i * C + j]; b = j; } if (b && b !== av) { t += K[b] ?? ''; s += p; m++; } av = b; }
   t = t.trim().replace(/\s+[^\p{P}àyôÀÔ\d]$/u, ''); // lettre isolée en bout de ligne : du décor
   return { t, conf: m ? s / m : 0 };
@@ -251,11 +253,12 @@ function choisir(a, b, D) {
   return { t: (mieux(A.slice(0, ia - m), B.slice(0, ib - m), c, true) + c + mieux(A.slice(ia), B.slice(ib), c, false)).trim(), conf: sur.conf };
 }
 // Grandes lettres : on lit dans une version réduite pour éviter le crénelage
-async function lireLignes(c, L, fin) {
+async function lireLignes(c, L, fin) { // fin : une ligne douteuse est relue avec d'autres marges
   const niveaux = {}, at = n => niveaux[n] ??= pixels(n ? reduit(c, c.width / 2 ** n, c.height / 2 ** n) : c), D = fin && await mots();
+  const doute = a => a.conf < .985 || a.t.split(' ').some(m => lettres(m) > 1 && !D.has(nu(m)));
   for (const l of L) {
-    const n = Math.max(0, Math.floor(Math.log2(l.h / 48))), k = 2 ** n, q = n ? { ...l, a: l.a / k, b: l.b / k, x0: l.x0 / k, x1: l.x1 / k, h: l.h / k, f: l.f.map(v => v / k) } : l, a = await lireLigne(at(n), q, .35, .3);
-    Object.assign(l, fin ? choisir(a, await lireLigne(at(n), q, .55, .85), D) : a);
+    const n = Math.max(0, Math.floor(Math.log2(l.h / 48))), k = 2 ** n, q = n ? { ...l, a: l.a / k, b: l.b / k, x0: l.x0 / k, x1: l.x1 / k, h: l.h / k, f: l.f.map(v => v / k) } : l, a = await lireLigne(at(n), q, .55, .85);
+    Object.assign(l, fin && doute(a) ? choisir(a, await lireLigne(at(n), q, .35, .3), D) : a);
   }
   return L;
 }
@@ -296,13 +299,15 @@ function paragraphes(L) {
 }
 function typo(s) {
   const n = '\u00a0';
-  return s.replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2').replace(/\s+/g, ' ').trim().replace(/['‘]/g, '’').replace(/ ?[.…]{2,}|_/g, '…').replace(/<<|“/g, '«').replace(/>>|”/g, '»')
+  return s.replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2').replace(/\s+/g, ' ').trim().replace(/['‘’]+/g, '’').replace(/ ?[.…]{2,}|_/g, '…').replace(/<<|“/g, '«').replace(/>>|”/g, '»')
     .replace(/« ?/g, '«' + n).replace(/ ?»/g, n + '»').replace(/ ?([?!;:])/g, n + '$1').replace(/([?!])\u00a0([?!])/g, '$1$2').replace(/([,;])(?=\p{L})/gu, '$1 ');
 }
 let motsP; const mots = () => motsP ??= fetch(OUTILS + 'mots.txt.gz').then(r => new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text()).then(t => new Set(t.split('\n'))).catch(() => { motsP = null; return new Set(); });
-const nu = s => s.toLowerCase().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '').replace(/^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu)['’]/, '');
-function corriger(m, D) { // ligatures ff, ffl, ll lues comme une seule lettre : « sifle » -> « siffle »
-  const n = nu(m); if (!D.size || n.length < 4 || !/^\p{Ll}/u.test(m) || !/[fl]/.test(n) || n.includes('-') || D.has(n)) return m;
+const nu = s => s.toLowerCase().replace(/œ/g, 'oe').replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '').replace(/^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu)['’]/, '');
+function corriger(m, D) { // « coeur », « ceur », « cæur » -> « cœur » ; ligatures ff, ffl, ll lues comme une seule lettre : « sifle » -> « siffle »
+  m = m.replace(/oe(?=[ui])/gi, c => c[0] === 'o' ? 'œ' : 'Œ'); const n = nu(m); if (!D.size || D.has(n)) return m;
+  const oe = m.replace(/[œæ]?e(?=u)|æ/i, c => c === c.toLowerCase() ? 'œ' : 'Œ'); if (D.has(nu(oe))) return oe;
+  if (n.length < 4 || !/^\p{Ll}/u.test(m) || !/[fl]/.test(n) || n.includes('-')) return m;
   const R = new Set(); for (let i = 0; i < m.length; i++) if (/[fl]/.test(m[i])) { const v = m.slice(0, i) + m[i] + m.slice(i); if (D.has(nu(v))) R.add(v); }
   return R.size === 1 ? [...R][0] : m;
 }
@@ -365,8 +370,8 @@ async function vuesDe(c, r, g, rang) {
   if (!g) { const z = [X, M, 1 - X, 1 - M]; return rapproche(await cadrer(c, z, T), z); }
   const za = [X, M, g - .009, 1 - M], zb = [g + .011, M, 1 - X, 1 - M], a = await cadrer(c, za, T), b = await cadrer(c, zb, T), n = m => m.z ? m.note * .4 + m.vus * 2 + (m.z[2] - m.z[0]) * .6 : -1;
   const [un, deux] = n(a) >= n(b) ? [a, b] : [b, a]; if (!un.z) return [[0, 0, 1, 1]];
-  // Texte long et deuxième page parlante : deux écrans, dans l'ordre du livre
-  if (deux.z && mots >= 30 && deux.vus > .18 && deux.z[2] - deux.z[0] > .24) return [a.z, b.z];
+  // Deuxième page parlante et assez de texte pour deux écrans : les deux, dans l'ordre du livre
+  if (deux.z && mots >= 16 && deux.vus > .18 && deux.z[2] - deux.z[0] > .24) return [a.z, b.z];
   return rapproche(un, un === a ? za : zb);
 }
 
@@ -379,17 +384,19 @@ async function composer(plat, rang) { // lecture + cadrage d'une page redressée
   const zones = titre ? [[0, 0, 1, 1]] : await vuesDe(plat, r, g, rang);
   return { texte, lu: r.brut, pliure: g, vues: await Promise.all(zones.map(async zone => ({ zone, image: await enBlob(decouper(plat, zone)) }))) };
 }
-const MODELES = ['texte-zones', 'texte-lecture', 'personnages', 'sujet'];
+const MODELES = ['texte-zones', 'texte-lecture-v6', 'personnages', 'sujet'];
 const actions = {
   async pret() { await preparer(); await Promise.all([...MODELES.map(modele), lettresP(), mots()]); },
   async page({ photo, rang, indice }) {
     await preparer(); const T = [performance.now()], top = () => T.push(performance.now());
-    let c = await charger(photo), s = silhouette(c); const d = detecter(s); let coins = d.sur ? rogner(c, d.coins) : d.coins; top();
+    let c = await charger(photo), { s, sur, coins } = trouver(c); top();
     const sens = await orienter(redresser(c, coins), indice); c = pivoter(c, sens); coins = tournerCoins(coins, sens); s = tournerMasque(s, sens); top();
-    const courbe = d.sur ? courbure(s, coins, mesure(c, coins)) : null, plat = redresser(c, coins, courbe); top();
+    const courbe = sur ? courbure(s, coins, mesure(c, coins)) : null, plat = redresser(c, coins, courbe); top();
     const r = await composer(plat, rang); top();
-    return { ...r, sur: d.sur, sens, coins, courbe, source: await enBlob(c), temps: T.slice(1).map((t, i) => Math.round(t - T[i])) };
+    return { ...r, sur, sens, coins, courbe, source: await enBlob(c), plat: await enBlob(plat), temps: T.slice(1).map((t, i) => Math.round(t - T[i])) };
   },
+  // Le même contour que « page », pour le montrer avant ; côté et tours réduits : réponse rapide sous la caméra
+  async contour({ photo, cote, tours }) { await preparer(); const { sur, coins } = trouver(await charger(photo), cote, tours); photo.close?.(); return { sur, coins }; },
   async plat({ photo, coins, courbe }) { await preparer(); return enBlob(redresser(await charger(photo), coins, courbe), .95); },
   async relire({ photo, coins, courbe, rang }) { await preparer(); return composer(redresser(await charger(photo), coins, courbe), rang); },
 };

@@ -32,7 +32,7 @@ h2{font-size:20px;line-height:1.3}
 
 /* Lecture : une moitié image, une moitié texte */
 .lecteur{position:fixed;inset:0;background:var(--fond);display:flex;flex-direction:column}
-.piste{flex:1;min-height:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+.piste{flex:1;min-height:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain;outline:0}
 .piste::-webkit-scrollbar{display:none}
 .page{flex:0 0 100%;height:100%;scroll-snap-align:start;scroll-snap-stop:always;display:grid;grid-template:minmax(0,1fr) minmax(0,1fr)/minmax(0,1fr);padding-top:env(safe-area-inset-top)}
 .page.seule{grid-template:minmax(0,1fr)/minmax(0,1fr)}
@@ -45,6 +45,9 @@ h2{font-size:20px;line-height:1.3}
 .page .tx{min-height:0;min-width:0;overflow-y:auto;display:flex;padding:16px 24px}
 .page .tx p{margin:auto;max-width:34em;white-space:pre-line;line-height:1.42;text-wrap:pretty}
 .page .im img.plein{object-fit:cover}
+/* La page entière, qui approche très lentement du cadrage choisi */
+.page .im img.film{position:absolute;max-width:none;transform-origin:0 0}
+.page .im img.film:not([style]){visibility:hidden}
 .barre{display:flex;align-items:center;padding:0 6px calc(4px + env(safe-area-inset-bottom));gap:2px}
 .jauge{flex:1;height:4px;border-radius:2px;background:var(--trait);margin:0 10px;overflow:hidden}
 .jauge i{display:block;height:100%;background:var(--accent);border-radius:2px;transition:width .25s}
@@ -60,8 +63,8 @@ h2{font-size:20px;line-height:1.3}
 .bouton input{position:absolute;opacity:0;width:1px;height:1px}
 .pile{display:grid;gap:12px}
 .duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.duo .bouton{padding-inline:8px}
 .onglets{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}
-.onglets .bouton{padding:10px 6px}
 .champ{display:grid;gap:4px}
 .champ input,.champ textarea{background:var(--papier);border:2px solid var(--trait);border-radius:12px;padding:12px 14px;width:100%}
 .champ textarea{min-height:150px;resize:vertical;font-size:18px}
@@ -76,6 +79,40 @@ h2{font-size:20px;line-height:1.3}
 .cadre svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;fill:color-mix(in srgb,var(--accent) 14%,transparent);stroke:var(--accent);stroke-width:2.5;pointer-events:none}
 .poignee{position:absolute;width:48px;height:48px;margin:-24px;touch-action:none;cursor:grab}
 .poignee::after{content:"";position:absolute;inset:13px;border-radius:50%;background:var(--accent);border:3px solid #fff}
+
+/* Scanner : la table s'efface derrière la couleur de l'appli, seule la page gardée reste nette */
+.scanner{position:fixed;inset:0;background:var(--fond);display:grid;grid-template:auto minmax(0,1fr) auto auto auto/minmax(0,1fr);gap:8px;padding:calc(6px + env(safe-area-inset-top)) env(safe-area-inset-right) calc(16px + env(safe-area-inset-bottom)) env(safe-area-inset-left)}
+.scanner .tete{margin:0;padding:0 12px 0 16px}
+.scanner .tete .bouton{width:auto;min-height:44px;padding:6px 18px}
+.scanner .etat{display:grid;place-content:center;text-align:center;min-height:2.9em;padding:0 16px;color:var(--encre)}
+.viseur{container-type:size;display:grid;place-items:center}
+.viseur>div{--r:.75;position:relative;width:min(100cqw,100cqh*var(--r));aspect-ratio:var(--r);overflow:hidden;background:var(--papier)}
+.viseur video,.viseur img{width:100%;height:100%;object-fit:cover;display:block;filter:none}
+.viseur svg{position:absolute;inset:0;width:100%;height:100%;stroke:none;opacity:0;transition:opacity .3s}
+.viseur svg.vu{opacity:1}
+.viseur path{fill:var(--fond);fill-opacity:.84;transition:d .25s linear}
+.viseur path+path{fill:none;stroke:var(--accent);stroke-width:3}
+.viseur .sans{display:grid;place-content:center;width:100%;aspect-ratio:auto;padding:24px;text-align:center;background:none}
+.bande{list-style:none;padding:3px 16px;display:flex;gap:10px;min-height:82px;overflow-x:auto;scrollbar-width:none}
+.bande button{display:grid;justify-items:center;width:56px;font-size:14px;color:var(--doux)}
+.bande img,.vol{width:56px;height:56px;object-fit:cover;border-radius:10px;display:block}
+.bande .doute img,.bande [aria-current=true] img{outline:3px solid var(--accent)}
+.bande .doute img{outline-style:dashed}
+.bande [aria-current=true]{color:var(--accent);font-weight:700}
+.vol{position:fixed;z-index:1;pointer-events:none}
+.gestes{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:10px;place-items:center;min-height:76px;padding:0 16px}
+.declic{width:76px;height:76px;border-radius:50%;border:4px solid var(--encre);display:grid;place-items:center;transition:opacity .2s}
+.declic::before{content:"";width:58px;height:58px;border-radius:50%;background:var(--accent);transition:.12s}
+.declic:active::before{transform:scale(.86)}
+.declic:disabled{opacity:.4}
+.declic:focus-visible{border-radius:50%}
+@media (orientation:landscape){
+  .scanner{grid-template:auto auto minmax(0,1fr) auto/minmax(0,1fr) clamp(230px,34vw,340px);padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  .viseur{grid-area:1/1/-1/2}
+  .scanner>:not(.viseur){grid-column:2}
+  .bande{flex-wrap:wrap;align-content:flex-start;min-height:0;overflow:hidden auto}
+}
 #annonce{position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));margin:auto;max-width:420px;background:var(--encre);color:var(--fond);padding:12px 16px;border-radius:14px;opacity:0;transform:translateY(8px);transition:.25s;pointer-events:none}
 #annonce.vu{opacity:1;transform:none}
+body:has(.lecteur) #annonce{bottom:calc(84px + env(safe-area-inset-bottom))}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}

@@ -44,6 +44,7 @@ const btnSoir = () => ico('lune', 'Mode soir', e => { try { sessionStorage['hist
 teinte();
 
 /* --- accueil --- */
+const mouvement = a => `Animer les images : ${a ? 'oui' : 'non'}`;
 async function accueil(j) {
   miens = (await db.livres().catch(() => [])).sort((a, b) => b.date - a.date);
   if (j !== jeton) return;
@@ -60,6 +61,7 @@ async function accueil(j) {
       ico('coeur', 'Favoris seulement', () => { filtre = !filtre; rendre(); }, String(filtre)), btnSoir(), ico('plus', 'Ajouter un livre', () => aller('#/modifier/nouveau'))),
     liste.length ? E('ul', { class: 'grille' }, liste.map(carte)) : filtre ? E('p', { class: 'vide' }, 'Touchez le cœur pendant une histoire pour la retrouver ici.') : E('div', { class: 'vide pile' }, E('p', {}, 'Photographiez les pages d’un livre : il sera remis en forme pour la lecture et restera sur ce téléphone.'), E('button', { class: 'bouton fort', onclick: () => aller('#/modifier/nouveau') }, 'Ajouter un livre')),
     E('footer', { class: 'pied' }, actu,
+      E('button', { onclick: e => { const a = !store.lit('anime', false); store.ecrit('anime', a); e.target.textContent = mouvement(a); } }, mouvement(store.lit('anime', false))),
       miens.length > 0 && E('button', { onclick: sauvegarder }, 'Sauvegarder mes livres'),
       E('label', {}, 'Restaurer', E('input', { type: 'file', hidden: true, onchange: e => restaurer(e.target.files[0]) })))));
 }
@@ -86,12 +88,12 @@ function trajet([x0, y0, x1, y1], W, H, w, h, mots) {
 async function lire(id, j) {
   const l = await db.livre(id).catch(() => null);
   if (!l) return location.replace('#/');
-  const pages = (await db.pages(id)).flatMap(ecrans), doux = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const pages = (await db.pages(id)).flatMap(ecrans), doux = matchMedia('(prefers-reduced-motion:reduce)').matches, anime = store.lit('anime', false);
   if (j !== jeton) return;
   const fav = store.lit('favoris', []);
   const piste = E('div', { class: 'piste', tabindex: 0, 'aria-label': l.titre });
-  const poser = (e, i) => { // la page entière si on l'a, sinon le cadrage seul
-    if (!e.image) return; const film = e.p.plat && !doux, src = film ? e.p.adresse ??= url(e.p.plat) : url(e.image);
+  const poser = (e, i) => { // images animées : la page entière si on l'a, sinon le cadrage seul
+    if (!e.image) return; const film = e.p.plat && anime, src = film ? e.p.adresse ??= url(e.p.plat) : url(e.image);
     e.im.style.setProperty('--fd', `url(${src})`); e.im.replaceChildren(E('img', { src, alt: '', draggable: 'false', class: film && 'film', loading: i < 3 ? 'eager' : 'lazy', onload: () => caler(e) }));
   };
   pages.forEach((e, i) => { e.mots = e.t ? e.t.split(/\s+/).length : 0; e.im = e.image && E('div', { class: 'im' }); poser(e, i); piste.append(E('section', { class: 'page' + (e.image && e.t ? '' : ' seule'), 'aria-label': `Page ${i + 1} sur ${pages.length}` }, e.im, e.t && E('div', { class: 'tx' }, E('p', {}, e.t)))); });
@@ -127,7 +129,7 @@ async function lire(id, j) {
   piste.addEventListener('keydown', e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); va(d); } });
   piste.focus({ preventScroll: true });
   veille(true);
-  if (!doux) for (const p of new Set(pages.map(e => e.p))) { // livre d'avant ou restauré : la page entière est recalculée une fois, corrections comprises
+  if (anime) for (const p of new Set(pages.map(e => e.p))) { // livre d'avant ou restauré : la page entière est recalculée une fois, corrections comprises
     if (p.plat || !p.source || !p.coins || j !== jeton) continue;
     const plat = await moteur('plat', { photo: p.source, coins: p.coins, courbe: p.courbe }); if (j !== jeton) return;
     await db.change(p.id, q => ({ ...q, plat })); p.plat = plat; pages.forEach((e, i) => { if (e.p === p && i !== page) poser(e, i); });
@@ -358,7 +360,7 @@ async function editer(pid, j) {
       await db.met('pages', p); await bilan(p.livre); retour();
     } catch (e) { console.error(e); etat.textContent = 'Enregistrement impossible. Vérifiez l’espace libre du téléphone.'; }
   };
-  const bouge = async d => { const v = voisines[rang + d]; if (!v) return; const f = await db.page(pid), o = f.ordre; f.ordre = v.ordre; v.ordre = o; p.ordre = f.ordre; await db.met('pages', f); await db.met('pages', v); await bilan(p.livre); annonce(d < 0 ? 'Page avancée d’un rang.' : 'Page reculée d’un rang.'); retour(); };
+  const bouge = async d => { const v = voisines[rang + d]; if (!v) return; await db.change(pid, q => ({ ...q, ordre: v.ordre })); await db.change(v.id, q => ({ ...q, ordre: p.ordre })); await bilan(p.livre); annonce(d < 0 ? 'Page avancée d’un rang.' : 'Page reculée d’un rang.'); retour(); };
   vider(E('div', { class: 'feuille pile' }, E('header', { class: 'tete' }, E('h1', {}, nomPage(rang)), ico('croix', 'Fermer sans enregistrer', () => retour())),
     ongl, boite, etat, E('label', { class: 'champ' }, E('span', {}, 'Texte à lire'), txt), E('button', { class: 'bouton fort', onclick: garder }, 'Enregistrer'),
     E('div', { class: 'duo' }, rang > 0 && E('button', { class: 'bouton', onclick: () => bouge(-1) }, 'Placer avant'), rang < voisines.length - 1 && E('button', { class: 'bouton', onclick: () => bouge(1) }, 'Placer après')),

@@ -1,4 +1,4 @@
-const APP = 'histoires-app-v5', OUTILS = 'histoires-outils-v2';
+const APP = 'histoires-app-v6', OUTILS = 'histoires-outils-v2';
 const BASE = ['./', 'app.js', 'moteur.js', 'style.css', 'manifest.webmanifest', 'icones/192.png', 'polices/andika-latin-400-normal.woff2', 'polices/andika-latin-700-normal.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(APP).then(c => c.addAll(BASE.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()
